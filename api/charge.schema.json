@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "S2. Запрос списания. Очередь PostgreSQL outbox.kind=charge; повтор доставки сохраняет orderId.",
+  "title": "Запрос списания",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "orderId"
+  ],
+  "properties": {
+    "orderId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Уникальный заказ и ключ идемпотентности внешнего провайдера."
+    }
+  }
+}

@@ -1,0 +1,823 @@
+# Marketplace HTTP API
+openapi: 3.0.3
+info:
+  title: Внутренний HTTP-интерфейс market-api
+  version: 1.0.0
+  description: >-
+    Один и тот же клиентский JWT передаётся от шлюза в market-api. Оба узла проверяют подпись, срок действия,
+    issuer и audience. Роль, tenant и субъект берутся из проверенного токена. Внутренний адрес market-api
+    доступен только шлюзу по сетевому ACL. Сервис проверяет владельца корзины, заказа и карточки при записи,
+    а также видимость опубликованных товаров внутри tenant.
+    Мутирующие операции требуют Idempotency-Key. В единой транзакции с изменением сервис резервирует ключ
+    (tenant, субъект, operationId, ключ), сравнивает хеш канонического запроса с путём, параметрами и телом
+    и сохраняет код и тело успешного ответа. Конкурентный дубль получает исходный результат, когда запись
+    первого запроса зафиксирована. Тот же ключ с иными данными даёт 409. Точный повтор возвращает
+    первоначальный успешный ответ независимо от текущей версии объекта. Срок сохранения результата — не менее
+    семи суток. После этого срока повтор требует сверки. Граница времени и число попыток определены бюджетом
+    вызова. Разрыв связи с неизвестным результатом обрабатывается тем же ключом и идентичным запросом.
+    Денежные поля выражены целыми копейками RUB, время — RFC 3339.
+servers:
+  - url: https://market-api.internal.example/v1
+security:
+  - UserJWT: []
+paths:
+  /seller/products:
+    post:
+      operationId: createDraft
+      x-scenarios: [S1]
+      x-links: [1a, 2a]
+      x-roles: [seller]
+      summary: Создать черновик
+      description: "Идентификатор продавца берётся из JWT. Для создания достаточно названия. Дополнительные поля можно заполнить до публикации."
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Draft'}
+      responses:
+        '201':
+          description: Сохранённое состояние и версия карточки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductSaved'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/InvalidInput'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /seller/products/{productId}/publish:
+    post:
+      operationId: publishProduct
+      x-scenarios: [S1]
+      x-links: [1b, 2b]
+      x-roles: [seller]
+      summary: Опубликовать готовую карточку
+      description: Проверяет владельца и версию черновика, сохраняет все переданные поля и публикует карточку одной транзакцией.
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PublishProduct'}
+      responses:
+        '200':
+          description: Сохранённое состояние и версия карточки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductSaved'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/InvalidInput'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /cart:
+    put:
+      operationId: putCart
+      x-scenarios: [S2]
+      x-links: [1c, 2c]
+      x-roles: [user]
+      summary: Заменить свою корзину целиком
+      description: "expectedVersion=0 означает создание первой корзины. Существующая корзина обновляется только при совпадении версии. Количество каждого товара задаётся явно."
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutCart'}
+      responses:
+        '200':
+          description: Сохранённая версия корзины и позиции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Cart'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/CartConflict'}
+        '422': {$ref: '#/components/responses/InvalidInput'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /checkout/quote:
+    post:
+      operationId: quoteCheckout
+      x-scenarios: [S2]
+      x-links: [1d, 2d]
+      x-roles: [user]
+      summary: Рассчитать оформление заказа
+      description: "Читает свою корзину, актуальные остатки, цены, акции и условия доставки. Возвращает предварительный расчёт. Повтор безопасен и может дать новый расчёт при изменении условий."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Selection'}
+      responses:
+        '200':
+          description: Предварительный расчёт.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Quote'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/CartConflict'}
+        '422': {$ref: '#/components/responses/InvalidInput'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /orders:
+    post:
+      operationId: createOrder
+      x-scenarios: [S2]
+      x-links: [1e, 2e]
+      x-roles: [user]
+      summary: Принять заказ и зарезервировать товары
+      description: "В одной транзакции сервис повторно рассчитывает выбранные позиции корзины, применимые акции, стоимость и слот доставки, сверяет expected и резервирует остаток. При расхождении возвращает 409 без заказа. Сервис удаляет купленные позиции из корзины и увеличивает её версию в той же транзакции. В ответе 201 возвращается новая версия корзины. При повторе исходного запроса возвращается сохранённый ответ. Платёж и бронирование выполняет worker после 201."
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateOrder'}
+      responses:
+        '201':
+          description: Заказ принят с атомарным резервом.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AcceptedOrder'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/CartConflict'}
+        '422': {$ref: '#/components/responses/InvalidInput'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /orders/{orderId}:
+    get:
+      operationId: getOrder
+      x-scenarios: [S2]
+      x-links: [1f, 2f]
+      x-roles: [user]
+      summary: Получить свой заказ и чек
+      description: "Возвращает зафиксированные позиции и доставку, текущий статус и подтверждённый чек покупателю, которому принадлежит заказ."
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200':
+          description: Актуальный заказ покупателя.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /products:
+    get:
+      operationId: searchProducts
+      x-scenarios: [S3]
+      x-links: [1g, 2g]
+      x-roles: [user]
+      summary: Найти опубликованные товары
+      description: >-
+        Список товаров содержит компактные поля и базовые цены до индивидуальных скидок. Фильтры комбинируются по И.
+        При равном ключе сортировки порядок определяется productId. На первой странице домашнего каталога
+        без cursor, с отсутствующей или пустой q, без category, minPriceKopecks, maxPriceKopecks и inStock,
+        с сортировкой newest (включая значение по умолчанию), ответ может содержать homePromotion при любом limit.
+        Клиент показывает постер на главной, раскрывает landingText и открывает публичную оферту из того же ответа.
+        Применимость скидки конкретному покупателю проверяется при расчёте заказа.
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string, maxLength: 300}
+        - name: category
+          in: query
+          schema: {type: string, minLength: 1}
+        - name: minPriceKopecks
+          in: query
+          schema: {$ref: '#/components/schemas/Kopecks'}
+        - name: maxPriceKopecks
+          in: query
+          schema: {$ref: '#/components/schemas/Kopecks'}
+        - name: inStock
+          in: query
+          schema: {type: boolean}
+        - name: sort
+          in: query
+          schema: {type: string, enum: [price_asc, price_desc, newest], default: newest}
+        - name: cursor
+          in: query
+          description: Непрозрачный курсор предыдущей страницы с теми же фильтрами и порядком сортировки.
+          schema: {type: string, minLength: 1}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        '200':
+          description: Страница выдачи.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SearchResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/InvalidInput'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /products/{productId}:
+    get:
+      operationId: getProduct
+      x-scenarios: [S3]
+      x-links: [1h, 2h]
+      x-roles: [user]
+      summary: Получить опубликованную карточку
+      description: "Возвращает базовую цену, доступность, фото, характеристики и данные продавца в каталоге текущего tenant."
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200':
+          description: Полная карточка товара.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Product'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /staff/promotions/{promotionId}:
+    put:
+      operationId: savePromotion
+      x-scenarios: [S4]
+      x-links: [1i, 2i]
+      x-roles: [staff]
+      summary: Сохранить полные условия акции
+      description: "Для создания используется новый UUID и expectedVersion=0. Для полной замены существующей акции требуется совпадение версии. Постер и договор передаются в base64."
+      parameters:
+        - name: promotionId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Promotion'}
+      responses:
+        '200':
+          description: Сохранённые идентификатор и версия акции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PromotionSaved'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/InvalidInput'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /seller/products/{productId}:
+    patch:
+      operationId: updateProduct
+      x-scenarios: [S5]
+      x-links: [1j, 2j]
+      x-roles: [seller]
+      summary: Обновить поля своей карточки
+      description: "Изменяет перечисленные поля с проверкой версии. Новый остаток должен покрывать действующие резервы. Возвращает новую версию."
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateProduct'}
+      responses:
+        '200':
+          description: Сохранённое состояние и версия карточки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductSaved'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/InvalidInput'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /seller/products/{productId}/archive:
+    post:
+      operationId: archiveProduct
+      x-scenarios: [S5]
+      x-links: [1k, 2k]
+      x-roles: [seller]
+      summary: Перенести свою карточку в архив
+      description: "Проверяет версию, переводит карточку в archived и исключает её из каталога. Снимки в принятых заказах сохраняются."
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CheckedVersion'}
+      responses:
+        '200':
+          description: Сохранённое состояние и версия карточки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductSaved'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /seller/products/{productId}/delete:
+    post:
+      operationId: deleteProduct
+      x-scenarios: [S5]
+      x-links: [1l, 2l]
+      x-roles: [seller]
+      summary: Удалить свою карточку
+      description: "После проверки версии устанавливает deleted. Снимки товаров и финансовая история существующих заказов сохраняются."
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Id'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CheckedVersion'}
+      responses:
+        '200':
+          description: Сохранённое состояние и версия карточки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductSaved'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+components:
+  securitySchemes:
+    UserJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT пользователя с sub, tenant и ролью user, seller либо staff.
+  parameters:
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      description: Новый UUID для нового намерения. При повторе исходного запроса ключ сохраняют.
+      schema: {type: string, format: uuid}
+  responses:
+    BadRequest:
+      description: "invalid_request — некорректный JSON, параметр, заголовок или курсор. Исправить запрос."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unauthorized:
+      description: "unauthenticated — отсутствующий, просроченный или неверный JWT. Обновить учётные данные."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Forbidden:
+      description: "forbidden — роль или область доступа не разрешают операцию."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    NotFound:
+      description: "not_found — объект отсутствует либо недоступен этому субъекту в его tenant."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: Версия видимого субъекту ресурса изменилась или возник конфликт ключа либо бизнес-состояния. При version_conflict клиент получает currentVersion, пересматривает изменение и отправляет новое намерение с новым ключом.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - {$ref: '#/components/schemas/BusinessConflict'}
+              - {$ref: '#/components/schemas/ResourceVersionConflict'}
+    CartConflict:
+      description: При version_conflict API возвращает актуальные версию и полный состав корзины текущего покупателя. Клиент может пересобрать выбор и повторно рассчитать стоимость. Иные причины конфликта возвращают только код и пояснение.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - {$ref: '#/components/schemas/BusinessConflict'}
+              - {$ref: '#/components/schemas/CartVersionConflict'}
+    InvalidInput:
+      description: "validation_failed — семантически неверные поля, дубли productId, неполная карточка либо недопустимые условия акции или доставки. Исправить данные."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    RateLimited:
+      description: "rate_limited — лимит запросов. Повтор после Retry-After только в пределах бюджета вызывающей стороны."
+      headers:
+        Retry-After:
+          description: Минимальная задержка перед повтором в секундах.
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    InternalError:
+      description: "internal_error — непредвиденная ошибка. Автоматический повтор по этому коду не предусмотрен."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    BadGateway:
+      description: "bad_gateway — промежуточный узел получил некорректный ответ. Допускается повтор в пределах бюджета."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unavailable:
+      description: "unavailable — временная недоступность. Допускается повтор в пределах бюджета."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Timeout:
+      description: "deadline_exceeded — истёк срок обработки. Результат записи может быть неизвестен; безопасный повтор только с исходным ключом и идентичным запросом."
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Id: {type: string, format: uuid}
+    Version: {type: integer, format: int64, minimum: 1}
+    ExpectedVersion: {type: integer, format: int64, minimum: 0}
+    Kopecks: {type: integer, format: int64, minimum: 0, description: Сумма в копейках РФ.}
+    OpaqueId: {type: string, minLength: 1, maxLength: 256}
+    ProductState: {type: string, enum: [draft, published, archived, deleted]}
+    OrderState:
+      type: string
+      enum: [pending, paid, confirmed, payment_failed, manual_review]
+      description: pending — принят и зарезервирован, paid — списание подтверждено и чек сохранён, confirmed — доставка забронирована, payment_failed — окончательный отказ оплаты и снятие резерва, manual_review — требуется сверка или ручное урегулирование. При неизвестном результате внешний эффект сверяется с провайдером.
+    Image:
+      type: object
+      additionalProperties: false
+      required: [mediaType, data]
+      properties:
+        mediaType: {type: string, enum: [image/jpeg, image/png, image/webp]}
+        data: {type: string, format: byte, minLength: 4, description: Изображение в base64.}
+    Offer:
+      type: object
+      additionalProperties: false
+      required: [mediaType, data]
+      properties:
+        mediaType: {type: string, enum: [application/pdf]}
+        data: {type: string, format: byte, minLength: 4, description: Договор в base64.}
+    DeliveryMethod: {type: string, enum: [courier, pickup]}
+    Logistics:
+      type: object
+      additionalProperties: false
+      required: [maxUnitsPerOrder, deliveryMethods]
+      properties:
+        maxUnitsPerOrder: {type: integer, minimum: 1}
+        deliveryMethods:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/DeliveryMethod'}
+    ProductFields:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: {type: string, minLength: 1, maxLength: 300}
+        description: {type: string, minLength: 1}
+        category: {type: string, minLength: 1}
+        attributes: {type: object, additionalProperties: {type: string}}
+        photo: {$ref: '#/components/schemas/Image'}
+        priceKopecks: {$ref: '#/components/schemas/Kopecks'}
+        stock: {type: integer, minimum: 0, description: Продавец задаёт общее количество единиц. Новое значение покрывает уже зарезервированное количество.}
+        logistics: {$ref: '#/components/schemas/Logistics'}
+    Draft:
+      allOf:
+        - {$ref: '#/components/schemas/ProductFields'}
+        - {type: object, required: [title]}
+    PublishProduct:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, title, description, category, attributes, photo, priceKopecks, stock, logistics]
+      properties:
+        expectedVersion: {$ref: '#/components/schemas/Version'}
+        title: {$ref: '#/components/schemas/ProductFields/properties/title'}
+        description: {$ref: '#/components/schemas/ProductFields/properties/description'}
+        category: {$ref: '#/components/schemas/ProductFields/properties/category'}
+        attributes: {$ref: '#/components/schemas/ProductFields/properties/attributes'}
+        photo: {$ref: '#/components/schemas/Image'}
+        priceKopecks: {$ref: '#/components/schemas/Kopecks'}
+        stock: {$ref: '#/components/schemas/ProductFields/properties/stock'}
+        logistics: {$ref: '#/components/schemas/Logistics'}
+    CheckedVersion:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      properties:
+        expectedVersion: {$ref: '#/components/schemas/Version'}
+    UpdateProduct:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, changes]
+      properties:
+        expectedVersion: {$ref: '#/components/schemas/Version'}
+        changes: {$ref: '#/components/schemas/ProductFields'}
+    ProductSaved:
+      type: object
+      additionalProperties: false
+      required: [productId, status, version]
+      properties:
+        productId: {$ref: '#/components/schemas/Id'}
+        status: {$ref: '#/components/schemas/ProductState'}
+        version: {$ref: '#/components/schemas/Version'}
+    CartItem:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity]
+      properties:
+        productId: {$ref: '#/components/schemas/Id'}
+        quantity: {type: integer, minimum: 1}
+    CartItems:
+      type: array
+      description: Не более одной строки на productId. Пустой массив очищает корзину.
+      items: {$ref: '#/components/schemas/CartItem'}
+    PutCart:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, items]
+      properties:
+        expectedVersion: {$ref: '#/components/schemas/ExpectedVersion'}
+        items: {$ref: '#/components/schemas/CartItems'}
+    Cart:
+      type: object
+      additionalProperties: false
+      required: [version, items]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        items: {$ref: '#/components/schemas/CartItems'}
+    Delivery:
+      type: object
+      additionalProperties: false
+      required: [method, carrier, slotStart, slotEnd, recipientName, recipientPhone, address]
+      properties:
+        method: {$ref: '#/components/schemas/DeliveryMethod'}
+        carrier: {type: string, minLength: 1, description: Идентификатор выбранной службы доставки.}
+        slotStart: {type: string, format: date-time}
+        slotEnd: {type: string, format: date-time, description: Конец интервала строго позже начала.}
+        recipientName: {type: string, minLength: 1}
+        recipientPhone: {type: string, pattern: '^\+[1-9][0-9]{7,14}$'}
+        address: {type: string, minLength: 1, description: Адрес курьерской доставки или идентификатор выбранного пункта выдачи.}
+    Selection:
+      type: object
+      required: [cartVersion, productIds, delivery]
+      properties:
+        cartVersion: {$ref: '#/components/schemas/Version'}
+        productIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Идентификаторы выбранных позиций. Количества берутся из указанной версии корзины покупателя.
+          items: {$ref: '#/components/schemas/Id'}
+        delivery: {$ref: '#/components/schemas/Delivery'}
+    QuoteLine:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity, unitPriceKopecks, discountKopecks, promotionIds]
+      properties:
+        productId: {$ref: '#/components/schemas/Id'}
+        quantity: {type: integer, minimum: 1}
+        unitPriceKopecks: {$ref: '#/components/schemas/Kopecks'}
+        discountKopecks: {$ref: '#/components/schemas/Kopecks'}
+        promotionIds:
+          type: array
+          maxItems: 1
+          items: {$ref: '#/components/schemas/Id'}
+      description: Цены и скидки за одну единицу. Из применимых акций выбирается одна с максимальной скидкой. При равной скидке выигрывает меньший promotionId.
+    Quote:
+      type: object
+      additionalProperties: false
+      required: [cartVersion, lines, itemsKopecks, deliveryKopecks, totalKopecks, delivery]
+      properties:
+        cartVersion: {$ref: '#/components/schemas/Version'}
+        lines: {type: array, minItems: 1, items: {$ref: '#/components/schemas/QuoteLine'}}
+        itemsKopecks: {$ref: '#/components/schemas/Kopecks'}
+        deliveryKopecks: {$ref: '#/components/schemas/Kopecks'}
+        totalKopecks: {$ref: '#/components/schemas/Kopecks'}
+        delivery: {$ref: '#/components/schemas/Delivery'}
+      description: itemsKopecks — сумма quantity × (unitPriceKopecks − discountKopecks); totalKopecks — сумма товаров и доставки. Все суммы в RUB.
+    CreateOrder:
+      allOf:
+        - {$ref: '#/components/schemas/Selection'}
+        - type: object
+          required: [expected, paymentMethodRef]
+          properties:
+            expected: {$ref: '#/components/schemas/Quote'}
+            paymentMethodRef: {$ref: '#/components/schemas/OpaqueId'}
+      description: Клиент передаёт ранее полученный расчёт целиком и ссылку на существующий способ оплаты покупателя у провайдера.
+    AcceptedOrder:
+      type: object
+      additionalProperties: false
+      required: [orderId, status, cartVersion]
+      properties:
+        orderId: {$ref: '#/components/schemas/Id'}
+        status: {type: string, enum: [pending]}
+        cartVersion: {$ref: '#/components/schemas/Version'}
+    Receipt:
+      type: object
+      additionalProperties: false
+      required: [paymentId, receiptRef, amountKopecks]
+      properties:
+        paymentId: {$ref: '#/components/schemas/OpaqueId'}
+        receiptRef: {$ref: '#/components/schemas/OpaqueId'}
+        amountKopecks: {$ref: '#/components/schemas/Kopecks'}
+    Order:
+      type: object
+      additionalProperties: false
+      required: [orderId, status, quote]
+      properties:
+        orderId: {$ref: '#/components/schemas/Id'}
+        status: {$ref: '#/components/schemas/OrderState'}
+        quote: {$ref: '#/components/schemas/Quote'}
+        receipt: {$ref: '#/components/schemas/Receipt'}
+        deliveryBookingId: {$ref: '#/components/schemas/OpaqueId'}
+      description: После записи успешной оплаты присутствует receipt. Для confirmed также присутствует deliveryBookingId. Расчёт зафиксирован в момент создания заказа.
+    Summary:
+      type: object
+      required: [productId, sellerId, title, priceKopecks, available]
+      properties:
+        productId: {$ref: '#/components/schemas/Id'}
+        sellerId: {$ref: '#/components/schemas/Id'}
+        title: {type: string}
+        priceKopecks: {$ref: '#/components/schemas/Kopecks'}
+        available: {type: boolean}
+    SearchResult:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/Summary'}}
+        nextCursor: {type: string, minLength: 1, description: Присутствует при наличии следующей страницы.}
+        homePromotion: {$ref: '#/components/schemas/HomePromotion'}
+    HomePromotion:
+      type: object
+      additionalProperties: false
+      required: [promotionId, name, poster, landingText, offer]
+      description: >-
+        Публичный анонс одинаков для всех покупателей данного маркетплейса. Среди акций с startsAt ≤ время чтения < endsAt
+        выбирается акция с самым поздним startsAt, при совпадении — с наименьшим promotionId. Группы покупателей и товарные
+        условия ограничивают применение скидки при оформлении. Если активной акции нет, поле homePromotion в выдаче отсутствует.
+      properties:
+        promotionId: {$ref: '#/components/schemas/Id'}
+        name: {type: string, minLength: 1}
+        poster: {$ref: '#/components/schemas/Image'}
+        landingText: {type: string, minLength: 1}
+        offer: {$ref: '#/components/schemas/Offer'}
+    Product:
+      allOf:
+        - {$ref: '#/components/schemas/Summary'}
+        - type: object
+          required: [sellerName, description, category, attributes, photo, logistics]
+          properties:
+            sellerName: {type: string, minLength: 1}
+            description: {type: string}
+            category: {type: string}
+            attributes: {type: object, additionalProperties: {type: string}}
+            photo: {$ref: '#/components/schemas/Image'}
+            logistics: {$ref: '#/components/schemas/Logistics'}
+    Promotion:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, name, startsAt, endsAt, categories, customerGroups, minimumCartKopecks, discountPercent, poster, landingText, offer]
+      properties:
+        expectedVersion: {$ref: '#/components/schemas/ExpectedVersion'}
+        name: {type: string, minLength: 1}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time, description: Правая граница интервала исключена и строго позже startsAt.}
+        categories: {type: array, uniqueItems: true, items: {type: string, minLength: 1}, description: Пустой список включает все категории товаров.}
+        customerGroups: {type: array, uniqueItems: true, items: {type: string, minLength: 1}, description: Пустой список включает все группы покупателей.}
+        minimumCartKopecks: {$ref: '#/components/schemas/Kopecks'}
+        discountPercent: {type: integer, minimum: 1, maximum: 100}
+        poster: {$ref: '#/components/schemas/Image'}
+        landingText: {type: string, minLength: 1}
+        offer: {$ref: '#/components/schemas/Offer'}
+      description: Порог акции проверяется по общей стоимости выбранных позиций до скидок. Постер, текст лендинга и документ оферты передаются вместе с условиями акции.
+    PromotionSaved:
+      type: object
+      additionalProperties: false
+      required: [promotionId, version]
+      properties:
+        promotionId: {$ref: '#/components/schemas/Id'}
+        version: {$ref: '#/components/schemas/Version'}
+    BusinessConflict:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [idempotency_conflict, state_conflict, quote_changed, insufficient_stock]
+          description: Повторное использование ключа с иными данными, недопустимое состояние, изменение расчёта или недостаточный остаток.
+        message: {type: string, minLength: 1}
+    ResourceVersionConflict:
+      type: object
+      additionalProperties: false
+      required: [code, message, currentVersion]
+      properties:
+        code: {type: string, enum: [version_conflict]}
+        message: {type: string, minLength: 1}
+        currentVersion: {$ref: '#/components/schemas/ExpectedVersion'}
+      description: Версия собственной карточки или акции, доступной сотруднику своего tenant. Ноль обозначает ещё не созданную запись.
+    CartVersionConflict:
+      type: object
+      additionalProperties: false
+      required: [code, message, currentVersion, currentItems]
+      properties:
+        code: {type: string, enum: [version_conflict]}
+        message: {type: string, minLength: 1}
+        currentVersion: {$ref: '#/components/schemas/ExpectedVersion'}
+        currentItems: {$ref: '#/components/schemas/CartItems'}
+      description: Согласованный снимок собственной корзины покупателя. Для ещё не созданной корзины возвращаются версия 0 и пустой массив.
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: {type: string, minLength: 1, description: Стабильный машинный код причины из описания ответа.}
+        message: {type: string, minLength: 1, description: Описание ошибки для диагностики.}

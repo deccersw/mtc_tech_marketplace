@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "S2. Запрос бронирования доставки. Очередь PostgreSQL outbox.kind=book; повтор доставки сохраняет orderId.",
+  "title": "Запрос бронирования доставки",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "orderId"
+  ],
+  "properties": {
+    "orderId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Уникальный заказ и ключ идемпотентности внешнего провайдера."
+    }
+  }
+}

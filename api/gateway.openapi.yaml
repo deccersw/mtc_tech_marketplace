@@ -1,0 +1,45 @@
+openapi: 3.0.3
+info:
+  title: Внешний HTTPS-интерфейс шлюза маркетплейса
+  version: 1.0.0
+  description: >-
+    Сторона клиента для связей 1a–1l. Шлюз завершает TLS, проверяет JWT и роль, ограничивает частоту запросов
+    и передаёт исходный Bearer JWT, Idempotency-Key, параметры и тело в одноимённую операцию market-api (2a–2l).
+    Статусы, JSON и правила повтора общие для обоих интерфейсов. Внутренний сервис проверяет JWT повторно
+    и применяет ограничения по tenant и владельцу. Доступ к внутреннему сервису ограничен ACL шлюза.
+servers:
+  - url: https://market.example/v1
+security:
+  - UserJWT: []
+paths:
+  /seller/products:
+    $ref: './market-api.openapi.yaml#/paths/~1seller~1products'
+  /seller/products/{productId}/publish:
+    $ref: './market-api.openapi.yaml#/paths/~1seller~1products~1{productId}~1publish'
+  /cart:
+    $ref: './market-api.openapi.yaml#/paths/~1cart'
+  /checkout/quote:
+    $ref: './market-api.openapi.yaml#/paths/~1checkout~1quote'
+  /orders:
+    $ref: './market-api.openapi.yaml#/paths/~1orders'
+  /orders/{orderId}:
+    $ref: './market-api.openapi.yaml#/paths/~1orders~1{orderId}'
+  /products:
+    $ref: './market-api.openapi.yaml#/paths/~1products'
+  /products/{productId}:
+    $ref: './market-api.openapi.yaml#/paths/~1products~1{productId}'
+  /staff/promotions/{promotionId}:
+    $ref: './market-api.openapi.yaml#/paths/~1staff~1promotions~1{promotionId}'
+  /seller/products/{productId}:
+    $ref: './market-api.openapi.yaml#/paths/~1seller~1products~1{productId}'
+  /seller/products/{productId}/archive:
+    $ref: './market-api.openapi.yaml#/paths/~1seller~1products~1{productId}~1archive'
+  /seller/products/{productId}/delete:
+    $ref: './market-api.openapi.yaml#/paths/~1seller~1products~1{productId}~1delete'
+components:
+  securitySchemes:
+    UserJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT пользователя с sub, tenant и ролью user, seller либо staff.

@@ -1,0 +1,120 @@
+openapi: 3.0.3
+info:
+  title: Провайдер доставки — контракт для order-worker
+  version: 1.0.0
+  description: >-
+    Интеграционный профиль связи 7. Вызов синхронный по HTTPS внутри фонового задания;
+    сам заказ пользователь получает до обращения к провайдеру. Бронирование выполняется после подтверждённой оплаты. Идентификатор принятой брони записывается в заказ, отказ требует ручного урегулирования.
+    Провайдер атомарно сопоставляет уникальному orderId тело и итог операции минимум на 365 суток.
+    При параллельных и повторных запросах с идентичным ключом и телом возвращаются тот же результат
+    и идентификаторы; второй внешний эффект исключён. Эффект и ответ взаимно однозначны даже после таймаута.
+    Временный сбой и обрыв соединения не доказывают отказ. Worker повторяет исходный запрос в пределах
+    бюджета фонового задания и прекращает автоматические попытки не позднее 24 часов с начала обработки.
+    Затем требуется ручная сверка. После истечения гарантии провайдера повтор без подтверждения результата запрещён.
+servers:
+  - url: https://delivery-provider.example/v1
+security:
+  - WorkerBearer: []
+paths:
+  /bookings:
+    post:
+      operationId: bookDelivery
+      x-scenarios: [S2]
+      x-link: '7'
+      summary: Забронировать доставку оплаченного заказа
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: UUID заказа, равный orderId тела, один на весь срок гарантий провайдера.
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Booking'}
+      responses:
+        '200':
+          description: Подтверждённое бронирование или воспроизведённый успешный результат исходного запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BookingResult'}
+        '400':
+          description: "invalid_request — некорректный запрос или заголовок; исправить до следующего обращения."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '401':
+          description: "unauthenticated — невалидные учётные данные сервиса; требуется исправить доступ."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '403':
+          description: "forbidden — сервису запрещена операция; требуется исправить доступ."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '409':
+          description: "idempotency_conflict — ключ не соответствует orderId или этому ключу уже сопоставлено иное тело. Остановить автоматические попытки и сверить сохранённое задание."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '422':
+          description: "delivery_rejected — окончательный отказ для этих условий. Worker переводит оплаченный заказ в manual_review для урегулирования."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '429':
+          description: "rate_limited — повтор идентичного запроса после Retry-After в пределах бюджета."
+          headers:
+            Retry-After:
+              description: Минимальная задержка перед повтором в секундах.
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '500':
+          description: "provider_error — результат неизвестен. Допускается отложенная сверка повтором с тем же ключом в пределах согласованного окна."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '502':
+          description: "bad_gateway — результат неизвестен. Повтор с исходным ключом в пределах бюджета."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '503':
+          description: "unavailable — временная недоступность. Повтор с исходным ключом в пределах бюджета."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '504':
+          description: "deadline_exceeded — внешний эффект мог состояться. Повторить только исходный запрос с исходным ключом."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+components:
+  securitySchemes:
+    WorkerBearer:
+      type: http
+      scheme: bearer
+      description: Отдельная учётная запись order-worker у данного провайдера.
+  schemas:
+    Booking:
+      type: object
+      additionalProperties: false
+      required: [orderId, delivery, items]
+      properties:
+        orderId: {$ref: './market-api.openapi.yaml#/components/schemas/Id'}
+        delivery: {$ref: './market-api.openapi.yaml#/components/schemas/Delivery'}
+        items:
+          type: array
+          minItems: 1
+          items: {$ref: './market-api.openapi.yaml#/components/schemas/CartItem'}
+    BookingResult:
+      type: object
+      additionalProperties: false
+      required: [orderId, bookingId]
+      properties:
+        orderId: {$ref: './market-api.openapi.yaml#/components/schemas/Id'}
+        bookingId: {$ref: './market-api.openapi.yaml#/components/schemas/OpaqueId'}

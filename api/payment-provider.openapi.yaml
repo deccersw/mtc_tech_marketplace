@@ -1,0 +1,123 @@
+openapi: 3.0.3
+info:
+  title: Платёжный провайдер — контракт для order-worker
+  version: 1.0.0
+  description: >-
+    Интеграционный профиль связи 6. Вызов синхронный по HTTPS внутри фонового задания;
+    сам заказ пользователь получает до обращения к провайдеру. На успехе возвращает идентификатор платежа и ссылку на чек. Чёткий отказ payment_declined завершает попытку без списания. Просроченный или неизвестный результат требует сверки.
+    Провайдер атомарно сопоставляет уникальному orderId тело и итог операции минимум на 365 суток.
+    При параллельных и повторных запросах с идентичным ключом и телом возвращаются тот же результат
+    и идентификаторы; второй внешний эффект исключён. Эффект и ответ взаимно однозначны даже после таймаута.
+    Временный сбой и обрыв соединения не доказывают отказ. Worker повторяет исходный запрос в пределах
+    бюджета фонового задания и прекращает автоматические попытки не позднее 24 часов с начала обработки.
+    Затем требуется ручная сверка. После истечения гарантии провайдера повтор без подтверждения результата запрещён.
+servers:
+  - url: https://payment-provider.example/v1
+security:
+  - WorkerBearer: []
+paths:
+  /charges:
+    post:
+      operationId: chargeOrder
+      x-scenarios: [S2]
+      x-link: '6'
+      summary: Списать согласованную сумму со способа оплаты
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: UUID заказа, равный orderId тела, один на весь срок гарантий провайдера.
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Charge'}
+      responses:
+        '200':
+          description: Подтверждённое списание или воспроизведённый успешный результат исходного запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChargeResult'}
+        '400':
+          description: "invalid_request — некорректный запрос или заголовок; исправить до следующего обращения."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '401':
+          description: "unauthenticated — невалидные учётные данные сервиса; требуется исправить доступ."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '402':
+          description: "payment_declined — окончательный отказ без списания; worker завершает заказ как payment_failed и снимает резерв."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '403':
+          description: "forbidden — сервису запрещена операция; требуется исправить доступ."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '409':
+          description: "idempotency_conflict — ключ не соответствует orderId или этому ключу уже сопоставлено иное тело. Остановить автоматические попытки и сверить сохранённое задание."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '429':
+          description: "rate_limited — повтор идентичного запроса после Retry-After в пределах бюджета."
+          headers:
+            Retry-After:
+              description: Минимальная задержка перед повтором в секундах.
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '500':
+          description: "provider_error — результат неизвестен. Допускается отложенная сверка повтором с тем же ключом в пределах согласованного окна."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '502':
+          description: "bad_gateway — результат неизвестен. Повтор с исходным ключом в пределах бюджета."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '503':
+          description: "unavailable — временная недоступность. Повтор с исходным ключом в пределах бюджета."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+        '504':
+          description: "deadline_exceeded — внешний эффект мог состояться. Повторить только исходный запрос с исходным ключом."
+          content:
+            application/json:
+              schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}
+components:
+  securitySchemes:
+    WorkerBearer:
+      type: http
+      scheme: bearer
+      description: Отдельная учётная запись order-worker у данного провайдера.
+  schemas:
+    Charge:
+      type: object
+      additionalProperties: false
+      required: [orderId, amountKopecks, paymentMethodRef]
+      properties:
+        orderId: {$ref: './market-api.openapi.yaml#/components/schemas/Id'}
+        amountKopecks: {$ref: './market-api.openapi.yaml#/components/schemas/Kopecks'}
+        paymentMethodRef:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Непрозрачная ссылка на принадлежащий покупателю способ оплаты у провайдера.
+    ChargeResult:
+      type: object
+      additionalProperties: false
+      required: [orderId, paymentId, receiptRef, amountKopecks]
+      properties:
+        orderId: {$ref: './market-api.openapi.yaml#/components/schemas/Id'}
+        paymentId: {$ref: './market-api.openapi.yaml#/components/schemas/OpaqueId'}
+        receiptRef: {$ref: './market-api.openapi.yaml#/components/schemas/OpaqueId'}
+        amountKopecks: {$ref: './market-api.openapi.yaml#/components/schemas/Kopecks'}
