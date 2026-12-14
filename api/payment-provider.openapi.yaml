@@ -1,0 +1,99 @@
+openapi: 3.0.3
+info:
+  title: Платёжный провайдер - контракт для order-worker
+  version: 1.0.0
+  description: >-
+    Связь 6. При успешной оплате сохраняем ID платежа и ссылку на чек. Провайдер хранит
+    orderId, запрос и результат минимум 365 суток. Повтор, включая параллельный,
+    возвращает тот же результат. При обрыве, таймауте или 5xx повторяем запрос с
+    прежним ключом в пределах бюджета. Через 24 часа прекращаем повторы и сверяем
+    результат вручную. После 365 суток сначала проверяем исход операции.
+servers:
+  - url: https://payment-provider.example/v1
+security:
+  - WorkerBearer: []
+paths:
+  /charges:
+    post:
+      operationId: chargeOrder
+      x-scenarios: [S2]
+      x-link: '6'
+      summary: Списать согласованную сумму со способа оплаты
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Значение совпадает с orderId.
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Charge'}}
+      responses:
+        '200':
+          description: Результат операции с этим orderId.
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ChargeResult'}}
+        '400':
+          description: invalid_request - исправьте запрос или заголовок.
+          content: &errorBody
+            application/json: {schema: {$ref: './market-api.openapi.yaml#/components/schemas/Error'}}
+        '401':
+          description: unauthenticated - проверьте токен сервиса.
+          content: *errorBody
+        '402':
+          description: payment_declined - списания нет. Снимаем резерв и ставим payment_failed.
+          content: *errorBody
+        '403':
+          description: forbidden - у сервиса нет доступа.
+          content: *errorBody
+        '409':
+          description: idempotency_conflict - проверьте orderId и тело. Останавливаем повторы.
+          content: *errorBody
+        '429':
+          description: rate_limited - ждем Retry-After.
+          headers:
+            Retry-After:
+              description: Минимальная задержка перед повтором в секундах.
+              schema: {type: integer, minimum: 1}
+          content: *errorBody
+        '500':
+          description: provider_error - результат неизвестен.
+          content: *errorBody
+        '502':
+          description: bad_gateway - нет ответа провайдера.
+          content: *errorBody
+        '503':
+          description: unavailable - сервис временно недоступен.
+          content: *errorBody
+        '504':
+          description: deadline_exceeded - время ожидания вышло. Результат неизвестен.
+          content: *errorBody
+components:
+  securitySchemes:
+    WorkerBearer:
+      type: http
+      scheme: bearer
+      description: Отдельная учётная запись order-worker у данного провайдера.
+  schemas:
+    Charge:
+      type: object
+      additionalProperties: false
+      required: [orderId, amountKopecks, paymentMethodRef]
+      properties:
+        orderId: {$ref: './market-api.openapi.yaml#/components/schemas/Id'}
+        amountKopecks: {$ref: './market-api.openapi.yaml#/components/schemas/Kopecks'}
+        paymentMethodRef:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Непрозрачная ссылка на принадлежащий покупателю способ оплаты у провайдера.
+    ChargeResult:
+      type: object
+      additionalProperties: false
+      required: [orderId, paymentId, receiptRef, amountKopecks]
+      properties:
+        orderId: {$ref: './market-api.openapi.yaml#/components/schemas/Id'}
+        paymentId: {$ref: './market-api.openapi.yaml#/components/schemas/OpaqueId'}
+        receiptRef: {$ref: './market-api.openapi.yaml#/components/schemas/OpaqueId'}
+        amountKopecks: {$ref: './market-api.openapi.yaml#/components/schemas/Kopecks'}

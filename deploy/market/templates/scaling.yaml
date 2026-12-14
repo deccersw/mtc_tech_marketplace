@@ -1,0 +1,36 @@
+{{- range $name, $s := .Values.services }}
+{{- if $s.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $.Release.Name }}-{{ $name }}
+  minReplicas: {{ $s.hpa.min }}
+  maxReplicas: {{ $s.hpa.max }}
+  metrics:
+    - type: ContainerResource
+      containerResource:
+        name: cpu
+        container: {{ $name }}
+        target:
+          type: Utilization
+          averageUtilization: {{ $s.hpa.cpuPercent }}
+{{ end }}
+{{- if $.Values.pdb }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "market.labels" (dict "root" $ "name" $name) | nindent 6 }}
+{{ end }}
+{{ end }}

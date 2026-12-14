@@ -1,0 +1,6 @@
+apiVersion: v2
+name: market
+description: Маркетплейс, задания outbox и правила входа через Istio
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

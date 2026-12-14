@@ -1,0 +1,37 @@
+crds: {enabled: true}
+grafana: {enabled: false}
+alertmanager: {enabled: false}
+nodeExporter: {enabled: false}
+kubeStateMetrics: {enabled: false}
+defaultRules: {create: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeEtcd: {enabled: false}
+prometheusOperator:
+  enabled: true
+  admissionWebhooks: {enabled: false}
+  resources:
+    requests: {cpu: 200m, memory: 512Mi}
+  prometheusConfigReloader:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+prometheus:
+  enabled: true
+  podDisruptionBudget: {enabled: true, minAvailable: 1}
+  prometheusSpec:
+    replicas: 2
+    podAntiAffinity: hard
+    podAntiAffinityTopologyKey: topology.kubernetes.io/zone
+    scrapeInterval: 30s
+    retention: 15d
+    retentionSize: 85GB
+    resources:
+      requests: {cpu: 750m, memory: 3328Mi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: yc-network-ssd
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 100Gi
