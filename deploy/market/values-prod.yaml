@@ -1,0 +1,24 @@
+environment: prod
+pdb: true
+spread: true
+ingress:
+  maxRequests: 1536
+services:
+  market-api:
+    hpa: {enabled: true, min: 36, max: 48, cpuPercent: 60}
+    resources:
+      requests: {cpu: "2", memory: 1Gi}
+      limits: {cpu: "4", memory: 1536Mi}
+    proxy: {cpu: 600m, memory: 256Mi}
+    env:
+      MAX_INFLIGHT: "512"
+      PG_POOL_SIZE: "16"
+      REDIS_MODE: cluster
+  order-worker:
+    replicas: 3
+    resources:
+      requests: {cpu: 500m, memory: 512Mi}
+      limits: {cpu: "1", memory: 768Mi}
+    env:
+      POLL_INTERVAL: 150ms
+      SLOTS_PER_QUEUE: "24"

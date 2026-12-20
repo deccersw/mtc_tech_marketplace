@@ -1,0 +1,130 @@
+{{- $in := .Values.ingress }}
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ $in.namespace }}
+spec:
+  selector: {istio: {{ $in.selector }}}
+  servers:
+    - port: {number: 443, name: https, protocol: HTTPS}
+      hosts: [{{ $in.host | quote }}]
+      tls: {mode: SIMPLE, credentialName: {{ $in.tlsSecret }}}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  hosts: [{{ $in.host | quote }}]
+  gateways: [{{ $in.namespace }}/{{ .Release.Name }}]
+  http:
+    {{- range $route := $in.routes }}
+    - name: {{ $route.name }}
+      match:
+        - method: {exact: {{ $route.method }}}
+          uri: {regex: {{ printf "^/v1%s$" $route.path | quote }}}
+      timeout: {{ $route.timeout }}
+      retries: {attempts: 0}
+      route:
+        - destination:
+            host: {{ $.Release.Name }}-market-api.{{ $.Release.Namespace }}.svc.cluster.local
+            port: {number: 8080}
+    {{- end }}
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: {{ .Release.Name }}-api
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  mtls: {mode: STRICT}
+  portLevelMtls:
+    "8081": {mode: PERMISSIVE}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ .Release.Name }}-api
+spec:
+  selector:
+    matchLabels:
+      {{- include "market.labels" (dict "root" . "name" "market-api") | nindent 6 }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/{{ $in.namespace }}/sa/istio-ingressgateway"]
+      to:
+        - operation: {ports: ["8080"]}
+    - to:
+        - operation: {ports: ["8081"]}
+---
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ $in.namespace }}
+spec:
+  selector: {matchLabels: {istio: {{ $in.selector }}}}
+  jwtRules:
+    - issuer: {{ $in.issuer | quote }}
+      audiences: [{{ $in.host | quote }}]
+      jwksUri: {{ $in.issuer }}/.well-known/jwks.json
+      forwardOriginalToken: true
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ $in.namespace }}
+spec:
+  selector: {matchLabels: {istio: {{ $in.selector }}}}
+  action: ALLOW
+  rules:
+    {{- range $role, $paths := dict "seller" (list "/v1/seller/*") "staff" (list "/v1/staff/*") "user" (list "/v1/cart" "/v1/checkout/quote" "/v1/orders" "/v1/orders/*" "/v1/products" "/v1/products/*") }}
+    - from:
+        - source: {requestPrincipals: ["*"]}
+      to:
+        - operation:
+            paths: {{ toJson $paths }}
+      when:
+        - key: request.auth.claims[role]
+          values: [{{ $role | quote }}]
+    {{- end }}
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: {{ .Release.Name }}-local-rate
+  namespace: {{ $in.namespace }}
+spec:
+  workloadSelector:
+    labels: {istio: {{ $in.selector }}}
+  configPatches:
+    - applyTo: HTTP_FILTER
+      match:
+        context: GATEWAY
+        listener:
+          portNumber: 443
+          filterChain:
+            filter:
+              name: envoy.filters.network.http_connection_manager
+              subFilter: {name: envoy.filters.http.router}
+      patch:
+        operation: INSERT_BEFORE
+        value:
+          name: envoy.filters.http.local_ratelimit
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+            stat_prefix: market_http
+            token_bucket:
+              max_tokens: {{ $in.requestsPerSecond }}
+              tokens_per_fill: {{ $in.requestsPerSecond }}
+              fill_interval: 1s
+            filter_enabled:
+              default_value: {numerator: 100, denominator: HUNDRED}
+            filter_enforced:
+              default_value: {numerator: 100, denominator: HUNDRED}

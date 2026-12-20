@@ -1,0 +1,43 @@
+@startuml
+!pragma layout smetana
+!include <C4/C4_Deployment>
+title Маркетплейс • prod • штатное размещение при HPA 36–48
+skinparam defaultFontName SansSerif
+skinparam packageTitleAlignment left
+skinparam nodesep 42
+skinparam ranksep 46
+Person(client, "Клиент M1", "Покупатель, продавец или сотрудник")
+Deployment_Node(yc, "Yandex Cloud • Россия • ru-central1", "VPC • зоны a, b, d") {
+  Deployment_Node(lb, "Публичный Network Load Balancer", "Managed • Service LoadBalancer")
+  Deployment_Node(k8s, "Managed Kubernetes 1.34", "Региональный мастер • 3 зоны") {
+    Deployment_Node(az, "Группа узлов × 3", "По 4 узла standard-v3 в каждой зоне • кратность ниже на одну зону") {
+      Container(gw, "M2 • istio-ingressgateway × 4", "Envoy", "TLS, JWT, маршруты")
+      Container(api, "M3 • market-api × 12–16", "Go + istio-proxy", "Каталог, корзина, заказы, акции")
+      Container(worker, "M6 • order-worker × 1", "Go + istio-proxy", "Оплата и доставка")
+      Container(pilot, "istiod × 1", "Istio", "Конфигурация прокси")
+    }
+    Deployment_Node(obs, "Мониторинг • на весь кластер", "Две разные зоны") {
+      ContainerDb(prom, "Prometheus × 2", "Operator × 1", "По 100 ГиБ на реплику")
+    }
+  }
+  ContainerDb(sql, "M4 • PostgreSQL 16", "Managed • 3 × 6144 ГиБ", "Мастер + 2 реплики, по хосту в a, b, d")
+  ContainerQueue(jobs, "M4 • outbox", "Таблица PostgreSQL", "Очереди charge и book в той же БД")
+  ContainerDb(redis, "M5 • Valkey", "Managed • 6 шардов", "На шард по хосту в a, b, d. TTL 30 с")
+}
+System_Ext(pay, "M7 • Эквайринг")
+System_Ext(ship, "M8 • Перевозчик")
+Rel_R(client, lb, "Запрос", "HTTPS")
+Rel_D(lb, gw, "Порт 443", "TCP")
+Rel_D(gw, api, "12 маршрутов", "HTTP / mTLS")
+Lay_R(redis, sql)
+Rel_D(api, redis, "GET, SET", "TLS 6380")
+Rel_D(api, sql, "Читает и пишет", "TLS 6432")
+Rel_R(sql, jobs, "Заказ + charge", "COMMIT")
+Rel_D(worker, jobs, "Аренда и book", "SQL")
+Rel_D(worker, sql, "Сохраняет итог", "TLS 6432")
+Rel_D(worker, pay, "Списание", "HTTPS")
+Rel_D(worker, ship, "Бронь", "HTTPS")
+Rel_L(pilot, gw, "xDS")
+Lay_R(pilot, worker)
+Rel_R(prom, api, "Метрики")
+@enduml

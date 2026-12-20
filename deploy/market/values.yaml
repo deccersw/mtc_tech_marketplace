@@ -1,0 +1,65 @@
+ingress:
+  namespace: istio-ingress
+  selector: ingressgateway
+  tlsSecret: market-tls
+  host: market.example
+  issuer: https://auth.market.example
+  requestsPerSecond: 5000
+  maxRequests: 64
+  # Бюджет на API из части 5 ДЗ №2. Шлюз не повторяет запросы.
+  routes:
+    - {name: create-draft, method: POST, path: /seller/products, timeout: 650ms}
+    - {name: publish-product, method: POST, path: '/seller/products/[^/]+/publish', timeout: 1000ms}
+    - {name: put-cart, method: PUT, path: /cart, timeout: 310ms}
+    - {name: quote-checkout, method: POST, path: /checkout/quote, timeout: 540ms}
+    - {name: create-order, method: POST, path: /orders, timeout: 1150ms}
+    - {name: get-order, method: GET, path: '/orders/[^/]+', timeout: 350ms}
+    - {name: search-products, method: GET, path: /products, timeout: 580ms}
+    - {name: get-product, method: GET, path: '/products/[^/]+', timeout: 330ms}
+    - {name: save-promotion, method: PUT, path: '/staff/promotions/[^/]+', timeout: 700ms}
+    - {name: update-product, method: PATCH, path: '/seller/products/[^/]+', timeout: 420ms}
+    - {name: archive-product, method: POST, path: '/seller/products/[^/]+/archive', timeout: 410ms}
+    - {name: delete-product, method: POST, path: '/seller/products/[^/]+/delete', timeout: 410ms}
+monitoringRelease: monitoring
+pdb: false
+spread: false
+services:
+  market-api:
+    image: registry.example.com/market/market-api:1.0.0
+    secret: market-api-credentials
+    replicas: 1
+    hpa: {enabled: false}
+    proxy: {cpu: 100m, memory: 128Mi}
+    resources:
+      requests: {cpu: 500m, memory: 512Mi}
+      limits: {cpu: "1", memory: 768Mi}
+    env:
+      MAX_INFLIGHT: "64"
+      PG_POOL_SIZE: "8"
+      REDIS_MODE: standalone
+      REDIS_TLS: "true"
+      CACHE_TTL: 30s
+      SEARCH_GET_TIMEOUT: 20ms
+      SEARCH_SET_TIMEOUT: 20ms
+      CARD_GET_TIMEOUT: 15ms
+      CARD_SET_TIMEOUT: 15ms
+  order-worker:
+    image: registry.example.com/market/order-worker:1.0.0
+    secret: order-worker-credentials
+    replicas: 1
+    hpa: {enabled: false}
+    proxy: {cpu: 100m, memory: 128Mi}
+    resources:
+      requests: {cpu: 200m, memory: 256Mi}
+      limits: {cpu: 500m, memory: 512Mi}
+    env:
+      PG_POOL_SIZE: "6"
+      POLL_INTERVAL: 50ms
+      BATCH_SIZE: "8"
+      SLOTS_PER_QUEUE: "8"
+      PAYMENT_URL: https://payment-provider.example/v1
+      DELIVERY_URL: https://delivery-provider.example/v1
+      PAYMENT_TIMEOUT: 400ms
+      DELIVERY_TIMEOUT: 300ms
+      MAX_ATTEMPTS: "2"
+      RETRY_DELAY: 50ms

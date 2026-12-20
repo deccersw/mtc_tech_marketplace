@@ -1,0 +1,34 @@
+crds: {enabled: true}
+grafana: {enabled: false}
+alertmanager: {enabled: false}
+nodeExporter: {enabled: false}
+kubeStateMetrics: {enabled: false}
+defaultRules: {create: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeEtcd: {enabled: false}
+prometheusOperator:
+  enabled: true
+  admissionWebhooks: {enabled: false}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+  prometheusConfigReloader:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+prometheus:
+  enabled: true
+  prometheusSpec:
+    replicas: 1
+    scrapeInterval: 30s
+    retention: 2d
+    retentionSize: 8GB
+    resources:
+      requests: {cpu: 350m, memory: 768Mi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: yc-network-ssd
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi

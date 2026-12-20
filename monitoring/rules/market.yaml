@@ -1,0 +1,72 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: market-card
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  groups:
+    - name: market.card.calendar
+      interval: 1d
+      rules:
+        - record: market_card:events:day
+          expr: |
+            last_over_time((
+              sum by (response_code, response_flags) (
+                increase(istio_requests_total{reporter="source",scenario="get-product",response_code!~"400|401|403"}[1d] offset 3h)
+              )
+              or
+              sum by (le) (
+                increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="get-product",response_code!~"400|401|403",le="+Inf"}[1d] offset 3h)
+                or
+                increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="get-product",response_code!~"0|400|401|403|408|499|504",response_flags!~".*(DC|UT).*",le=~"500([.]0)?"}[1d] offset 3h)
+              )
+            )[1d:1d])
+            * on() group_left(month) count_values("month", month(vector(time() - 86400)))
+        - record: market_card:events:month
+          expr: |
+            sum_over_time(market_card:events:day[31d])
+            and on(month) (
+              count_over_time(market_card:events:day{le="+Inf"}[31d])
+              == scalar(days_in_month(vector(time() - 86400)))
+            )
+            and on() (day_of_month() == 1)
+        - record: market_card:availability:month
+          expr: |
+            (sum(market_card:events:month{response_code=~"200|404",response_flags!~".*(DC|UT).*"}) or vector(0))
+            / (sum(market_card:events:month{response_code!=""}) > 0)
+        - record: market_card:within_500ms:month
+          expr: |
+            (sum(market_card:events:month{le=~"500([.]0)?"}) or vector(0))
+            / (sum(market_card:events:month{le="+Inf"}) > 0)
+    - name: market.card.burn
+      interval: 30s
+      rules:
+        - alert: CardAvailabilityFastBurn
+          expr: |
+            (
+              1 - (sum(rate(istio_requests_total{reporter="source",scenario="get-product",response_code=~"200|404",response_flags!~".*(DC|UT).*"}[1h])) or vector(0))
+                / sum(rate(istio_requests_total{reporter="source",scenario="get-product",response_code!~"400|401|403"}[1h]))
+            ) > 14.4 * 0.0005
+            and
+            (
+              1 - (sum(rate(istio_requests_total{reporter="source",scenario="get-product",response_code=~"200|404",response_flags!~".*(DC|UT).*"}[5m])) or vector(0))
+                / sum(rate(istio_requests_total{reporter="source",scenario="get-product",response_code!~"400|401|403"}[5m]))
+            ) > 14.4 * 0.0005
+          labels: {severity: page}
+          annotations:
+            summary: "S3. Просмотр карточки товара. Доля ошибок доступности выше 0,72% за час и за 5 минут."
+        - alert: CardLatencyFastBurn
+          expr: |
+            (
+              1 - (sum(rate(istio_request_duration_milliseconds_bucket{reporter="source",scenario="get-product",response_code!~"0|400|401|403|408|499|504",response_flags!~".*(DC|UT).*",le=~"500([.]0)?"}[1h])) or vector(0))
+                / sum(rate(istio_request_duration_milliseconds_bucket{reporter="source",scenario="get-product",response_code!~"400|401|403",le="+Inf"}[1h]))
+            ) > 14.4 * 0.01
+            and
+            (
+              1 - (sum(rate(istio_request_duration_milliseconds_bucket{reporter="source",scenario="get-product",response_code!~"0|400|401|403|408|499|504",response_flags!~".*(DC|UT).*",le=~"500([.]0)?"}[5m])) or vector(0))
+                / sum(rate(istio_request_duration_milliseconds_bucket{reporter="source",scenario="get-product",response_code!~"400|401|403",le="+Inf"}[5m]))
+            ) > 14.4 * 0.01
+          labels: {severity: page}
+          annotations:
+            summary: "S3. Просмотр карточки товара. Более 14,4% запросов медленнее 500 мс за час и за 5 минут."
