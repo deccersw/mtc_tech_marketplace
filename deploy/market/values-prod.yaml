@@ -1,6 +1,8 @@
 environment: prod
 pdb: true
 spread: true
+ingress:
+  maxRequests: 1536
 services:
   market-api:
     hpa: {enabled: true, min: 36, max: 48, cpuPercent: 60}

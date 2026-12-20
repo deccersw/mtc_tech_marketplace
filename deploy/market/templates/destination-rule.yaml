@@ -1,0 +1,16 @@
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: {{ .Release.Name }}-market-api
+spec:
+  host: {{ .Release.Name }}-market-api.{{ .Release.Namespace }}.svc.cluster.local
+  exportTo: [{{ .Values.ingress.namespace | quote }}]
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    connectionPool:
+      http:
+        http2MaxRequests: {{ .Values.ingress.maxRequests }}
+    outlierDetection:
+      consecutive5xxErrors: 5
+      baseEjectionTime: 30s

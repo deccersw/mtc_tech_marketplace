@@ -1,4 +1,4 @@
-"""Проверка релизов и подготовка схем Istio и Prometheus для kubeconform."""
+"""Проверка релизов, извлечение схем CRD и правил Prometheus."""
 import json
 import sys
 from pathlib import Path
@@ -12,8 +12,8 @@ loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 loader.add_constructor("tag:yaml.org,2002:value", loader.construct_scalar)
 
 
-def read(name):
-    with (root / f"{name}.yaml").open() as stream:
+def read(path):
+    with Path(path).open() as stream:
         return [obj for obj in yaml.load_all(stream, Loader=loader) if obj]
 
 
@@ -37,9 +37,12 @@ def strict(schema):
     strict(schema.get("additionalProperties"))
 
 
-base, pilot, gw, mon, app = map(
-    read, ("base", "istiod", "gateway", "monitoring", "apps"))
-crds = objects(base + mon, "CustomResourceDefinition")
+base, pilot, gw, mon, application, project = (
+    read(root / f"{name}.yaml")
+    for name in ("base", "istiod", "gateway", "monitoring", "application", "appproject")
+)
+app = [obj for path in sys.argv[3:] for obj in read(path)]
+crds = objects(base + mon + application + project, "CustomResourceDefinition")
 used = {(obj["apiVersion"], obj["kind"]) for obj in app}
 for crd in crds.values():
     spec = crd["spec"]
@@ -62,6 +65,8 @@ required = {"Prometheus", "PrometheusRule", "ServiceMonitor", "PodMonitor"}
 assert required <= {v["spec"]["names"]["kind"] for v in crds.values()}
 assert "monitoring-kube-prometheus-operator" in objects(mon, "Deployment")
 assert not objects(mon, "DaemonSet")
+for name, rule in objects(app, "PrometheusRule").items():
+    (root / f"rules-{name}.yaml").write_text(yaml.safe_dump(rule["spec"]))
 prom = one(mon, "Prometheus")["spec"]
 assert prom["replicas"] == (2 if prod else 1)
 pvc = prom["storage"]["volumeClaimTemplate"]["spec"]
@@ -72,8 +77,9 @@ assert ingress["replicas"] == (12 if prod else 1)
 lb = one(gw, "Service")["spec"]
 assert lb["type"] == "LoadBalancer" and lb["ports"][0]["nodePort"] == 30443
 assert lb["loadBalancerIP"] == "192.0.2.10"
-assert one(app, "Gateway")["spec"]["selector"].items(
-) <= ingress["template"]["metadata"]["labels"].items()
+selector = one(app, "Gateway")["spec"]["selector"]
+assert selector.items() <= ingress["template"]["metadata"]["labels"].items()
+assert one(app, "Telemetry")["spec"]["selector"]["matchLabels"] == selector
 
 hpa = len(objects(app, "HorizontalPodAutoscaler"))
 pdb = len(objects(app, "PodDisruptionBudget"))

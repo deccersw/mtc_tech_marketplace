@@ -39,7 +39,7 @@ metadata:
 spec:
   selector:
     matchLabels:
-      {{- include "market.labels" (dict "root" . "name" "market-api") | nindent 6 }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
   mtls: {mode: STRICT}
   portLevelMtls:
     "8081": {mode: PERMISSIVE}

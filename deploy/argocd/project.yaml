@@ -1,0 +1,32 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: market
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://github.com/deccersw/mtc_tech_marketplace.git
+  destinations:
+    - {server: https://k8s.dev.market.example, namespace: market}
+    - {server: https://k8s.dev.market.example, namespace: istio-ingress}
+    - {server: https://k8s.dev.market.example, namespace: monitoring}
+    - {server: https://k8s.prod.market.example, namespace: market}
+    - {server: https://k8s.prod.market.example, namespace: istio-ingress}
+    - {server: https://k8s.prod.market.example, namespace: monitoring}
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "", kind: Service}
+    - {group: apps, kind: Deployment}
+    - {group: autoscaling, kind: HorizontalPodAutoscaler}
+    - {group: policy, kind: PodDisruptionBudget}
+    - {group: networking.istio.io, kind: Gateway}
+    - {group: networking.istio.io, kind: VirtualService}
+    - {group: networking.istio.io, kind: DestinationRule}
+    - {group: networking.istio.io, kind: EnvoyFilter}
+    - {group: security.istio.io, kind: PeerAuthentication}
+    - {group: security.istio.io, kind: RequestAuthentication}
+    - {group: security.istio.io, kind: AuthorizationPolicy}
+    - {group: telemetry.istio.io, kind: Telemetry}
+    - {group: monitoring.coreos.com, kind: ServiceMonitor}
+    - {group: monitoring.coreos.com, kind: PodMonitor}
+    - {group: monitoring.coreos.com, kind: PrometheusRule}

@@ -5,6 +5,7 @@ ingress:
   host: market.example
   issuer: https://auth.market.example
   requestsPerSecond: 5000
+  maxRequests: 64
   # Бюджет на API из части 5 ДЗ №2. Шлюз не повторяет запросы.
   routes:
     - {name: create-draft, method: POST, path: /seller/products, timeout: 650ms}

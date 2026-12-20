@@ -1,0 +1,19 @@
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: {{ .Release.Name }}-gateway
+  namespace: {{ .Values.ingress.namespace }}
+spec:
+  selector:
+    matchLabels: {istio: {{ .Values.ingress.selector }}}
+  metrics:
+    - providers: [{name: prometheus}]
+      overrides:
+        - match: {metric: REQUEST_COUNT}
+          tagOverrides: &scenario
+            scenario:
+              value: >-
+                request.method == 'GET' && request.url_path.matches('^/v1/products/[^/]+$')
+                ? 'get-product' : 'other'
+        - match: {metric: REQUEST_DURATION}
+          tagOverrides: *scenario

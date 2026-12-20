@@ -23,7 +23,7 @@ prometheus:
     podAntiAffinity: hard
     podAntiAffinityTopologyKey: topology.kubernetes.io/zone
     scrapeInterval: 30s
-    retention: 15d
+    retention: 32d
     retentionSize: 85GB
     resources:
       requests: {cpu: 750m, memory: 3328Mi}

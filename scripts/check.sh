@@ -7,6 +7,7 @@ ISTIO_VERSION=1.29.2
 ISTIO_REPO=https://istio-release.storage.googleapis.com/charts
 PROM_REPO=https://prometheus-community.github.io/helm-charts
 PROM_VERSION=82.4.0
+ARGO_VERSION=v3.3.2
 platform=infra/platform
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -16,6 +17,7 @@ terraform version
 python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
 terraform fmt -recursive -check infra
 for dir in infra/terraform infra/platform; do
+  export TF_DATA_DIR="$tmp/$dir"
   terraform -chdir="$dir" init -backend=false -input=false -no-color
   terraform -chdir="$dir" validate -no-color
 done
@@ -35,6 +37,9 @@ fi
 k8s="https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v$K8S_VERSION-standalone-strict"
 for kind in service-v1 deployment-apps-v1 horizontalpodautoscaler-autoscaling-v2 poddisruptionbudget-policy-v1; do
   curl -fsSL --retry 2 "$k8s/$kind.json" -o "$tmp/$kind.json"
+done
+for kind in application appproject; do
+  curl -fsSL --retry 2 "https://raw.githubusercontent.com/argoproj/argo-cd/$ARGO_VERSION/manifests/crds/$kind-crd.yaml" -o "$tmp/$kind.yaml"
 done
 
 render_istio() {
@@ -60,11 +65,14 @@ for env in dev prod; do
   helm template monitoring kube-prometheus-stack --repo "$PROM_REPO" --version "$PROM_VERSION" \
     --namespace monitoring --include-crds --kube-version "$K8S_VERSION" \
     -f "$platform/monitoring-values-$env.yaml" > "$tmp/monitoring.yaml"
-  helm lint deploy/market -f "deploy/market/values-$env.yaml" --kube-version "$K8S_VERSION"
+  helm lint --strict deploy/market -f "deploy/market/values-$env.yaml" --kube-version "$K8S_VERSION"
   helm template m35 deploy/market --namespace market --kube-version "$K8S_VERSION" \
     -f "deploy/market/values-$env.yaml" > "$tmp/apps.yaml"
-  python3 scripts/check.py "$tmp" "$env"
+  manifests=("$tmp/apps.yaml" deploy/argocd/*.yaml monitoring/scrape/*.yaml monitoring/rules/*.yaml)
+  python3 scripts/check.py "$tmp" "$env" "${manifests[@]}"
   kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" \
     -schema-location "$tmp/{{.Group}}-{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
-    -schema-location "$tmp/{{.ResourceKind}}{{.KindSuffix}}.json" < "$tmp/apps.yaml"
+    -schema-location "$tmp/{{.ResourceKind}}{{.KindSuffix}}.json" "${manifests[@]}"
 done
+promtool --version
+promtool check rules "$tmp"/rules-*.yaml
