@@ -1,3 +1,4 @@
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
 CREATE SCHEMA market;
 SET search_path = market, pg_temp;
 CREATE TABLE merchant_profile (
@@ -16,6 +17,10 @@ CREATE TABLE product (
     FOREIGN KEY (tenant_id, seller_id) REFERENCES merchant_profile);
 CREATE INDEX product_latest ON product(tenant_id, created_at DESC, id) WHERE status = 'published';
 CREATE INDEX product_price ON product(tenant_id, price, id) WHERE status = 'published';
+CREATE INDEX product_title_trgm ON product
+    USING gin ((data->>'title') public.gin_trgm_ops) WHERE status = 'published';
+CREATE INDEX product_description_trgm ON product
+    USING gin ((data->>'description') public.gin_trgm_ops) WHERE status = 'published';
 CREATE TABLE cart (
     tenant_id uuid, buyer_id uuid, version bigint DEFAULT 0, items jsonb DEFAULT '[]',
     updated_at timestamptz DEFAULT now(), PRIMARY KEY (tenant_id, buyer_id));
@@ -91,10 +96,11 @@ SELECT id, status, quote, receipt, booking_id FROM customer_order
 WHERE (tenant_id, buyer_id, id) = (:'tenant', :'actor', :'order_id');
 
 -- 3g, S3: q_search_products
+-- Без поисковой строки передаем пустой pattern, иначе шаблон для поиска подстроки.
 SELECT id, seller_id, data->>'title' AS title, price, stock > reserved AS available
 FROM product
 WHERE tenant_id = :'tenant' AND status = 'published'
-  AND (data->>'title' ILIKE :'pattern' OR data->>'description' ILIKE :'pattern')
+  AND (:'pattern' = '' OR data->>'title' ILIKE :'pattern' OR data->>'description' ILIKE :'pattern')
   AND (:'category' = '' OR data->>'category' = :'category')
   AND (:'available' = '' OR (stock > reserved) = NULLIF(:'available', '')::boolean)
   AND price BETWEEN :'min_price' AND :'max_price'
