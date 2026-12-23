@@ -1,0 +1,10 @@
+environment: dev
+ingress:
+  host: dev.market.example
+  issuer: https://auth.dev.market.example
+  requestsPerSecond: 100
+services:
+  order-worker:
+    env:
+      PAYMENT_URL: https://sandbox.payment-provider.example/v1
+      DELIVERY_URL: https://sandbox.delivery-provider.example/v1

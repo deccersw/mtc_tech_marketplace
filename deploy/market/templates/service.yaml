@@ -1,0 +1,31 @@
+{{- range $name, $s := .Values.services }}
+{{- $labels := include "market.labels" (dict "root" $ "name" $name) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  selector:
+    {{- $labels | nindent 4 }}
+  ports:
+    {{- if eq $name "market-api" }}
+    - {name: http, port: 8080, targetPort: http}
+    {{- end }}
+    - {name: http-metrics, port: 8081, targetPort: http-metrics}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels:
+    release: {{ $.Values.monitoringRelease }}
+spec:
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  endpoints:
+    - {port: http-metrics, path: /metrics, interval: 30s}
+{{ end }}

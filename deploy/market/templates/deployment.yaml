@@ -1,0 +1,86 @@
+{{- range $name, $s := .Values.services }}
+{{- $labels := include "market.labels" (dict "root" $ "name" $name) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  {{- if not $s.hpa.enabled }}
+  replicas: {{ $s.replicas }}
+  {{- end }}
+  minReadySeconds: 5
+  strategy:
+    rollingUpdate: {maxUnavailable: 1, maxSurge: 0}
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+        sidecar.istio.io/inject: "true"
+      annotations:
+        sidecar.istio.io/nativeSidecar: "true"
+        sidecar.istio.io/proxyCPU: {{ $s.proxy.cpu | quote }}
+        sidecar.istio.io/proxyMemory: {{ $s.proxy.memory | quote }}
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
+    spec:
+      terminationGracePeriodSeconds: 30
+      {{- if $.Values.spread }}
+      topologySpreadConstraints:
+        {{- range $key := list "topology.kubernetes.io/zone" "kubernetes.io/hostname" }}
+        - maxSkew: 1
+          topologyKey: {{ $key }}
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              {{- $labels | nindent 14 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $s.image | quote }}
+          ports:
+            {{- if eq $name "market-api" }}
+            - {name: http, containerPort: 8080}
+            {{- end }}
+            - {name: http-metrics, containerPort: 8081}
+          envFrom:
+            - secretRef: {name: {{ $s.secret }}}
+          env:
+            - {name: ENVIRONMENT, value: {{ $.Values.environment | quote }}}
+            - {name: SHUTDOWN_TIMEOUT, value: "5s"}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: /etc/market/ca.crt}
+            {{- if eq $name "market-api" }}
+            - {name: JWT_ISSUER, value: {{ $.Values.ingress.issuer | quote }}}
+            - {name: JWT_AUDIENCE, value: {{ $.Values.ingress.host | quote }}}
+            - {name: REDIS_CA, value: /etc/market/ca.crt}
+            {{- end }}
+            {{- range $key, $value := $s.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          volumeMounts:
+            - {name: ca, mountPath: /etc/market, readOnly: true}
+          resources:
+            {{- toYaml $s.resources | nindent 12 }}
+          startupProbe:
+            httpGet: {path: /health/started, port: http-metrics}
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http-metrics}
+            periodSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              sleep: {seconds: 10}
+      volumes:
+        - name: ca
+          configMap: {name: market-ca}
+{{ end }}

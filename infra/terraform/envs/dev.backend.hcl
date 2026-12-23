@@ -1,0 +1,14 @@
+# Заменить демонстрационные идентификаторы на параметры подготовленных S3 и YDB.
+bucket = "marketplace35-state-dev-example"
+key    = "market/dev/terraform/terraform.tfstate"
+region = "ru-central1"
+endpoints = {
+  s3       = "https://storage.yandexcloud.net"
+  dynamodb = "https://docapi.serverless.yandexcloud.net/ru-central1/example-folder/example-db-dev"
+}
+dynamodb_table              = "market-dev-locks"
+skip_region_validation      = true
+skip_credentials_validation = true
+skip_requesting_account_id  = true
+skip_metadata_api_check     = true
+skip_s3_checksum            = true
