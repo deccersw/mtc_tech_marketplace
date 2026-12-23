@@ -26,7 +26,15 @@ if [[ -z "$charts" ]] && ! curl -fsL --max-time 20 "$ISTIO_REPO/index.yaml" -o /
   file="istio-$ISTIO_VERSION-osx-arm64.tar.gz"
   echo "Using charts from the official Istio $ISTIO_VERSION distribution"
   curl -fsSL --retry 2 "https://github.com/istio/istio/releases/download/$ISTIO_VERSION/$file" -o "$tmp/istio.tgz"
-  echo "dffa0ff011774cf65fbae5d53f84d54bd12b541a35cff68be60db1c6674f03b4  $tmp/istio.tgz" | shasum -a 256 -c -
+  checksum="dffa0ff011774cf65fbae5d53f84d54bd12b541a35cff68be60db1c6674f03b4  $tmp/istio.tgz"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 -c - <<< "$checksum"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c - <<< "$checksum"
+  else
+    echo "Install shasum or sha256sum to verify the Istio archive" >&2
+    exit 1
+  fi
   tar -xzf "$tmp/istio.tgz" -C "$tmp" "istio-$ISTIO_VERSION/manifests/charts"
   charts="$tmp/istio-$ISTIO_VERSION/manifests/charts"
 fi
